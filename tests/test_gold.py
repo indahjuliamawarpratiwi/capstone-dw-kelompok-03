@@ -84,7 +84,7 @@ def test_penanda_anomali_terbawa(silver_contoh, gold_panel):
     assert len(penanda) == 5
     assert set(penanda["penanda"]) == {"outlier", "patahan_wilayah"}
     assert not gold_panel["penanda"].str.contains("patahan seri").any()
-    asli = silver_contoh.set_index(kunci)["nilai"]
+    asli = silver_contoh[(silver_contoh["seri_kode"].isin(["var1394", "var1353"])) & (silver_contoh["wilayah_kode"] != W.INDONESIA) & (silver_contoh["rincian"] == "total")].set_index(kunci)["nilai"]
     for r in penanda.itertuples():
         assert asli.loc[(r.seri_kode, r.wilayah_kode, r.periode)] == r.nilai
     assert int((gold_panel["status_sel"] == "terisi").sum()) == 134

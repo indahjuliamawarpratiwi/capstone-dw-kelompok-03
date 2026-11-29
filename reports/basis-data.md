@@ -33,4 +33,4 @@ Tabel relasional dipakai untuk pertanyaan per seri × wilayah × periode karena 
 
 | pertanyaan | tabel_silver | dokumen_json | ms_silver | ms_dokumen | catatan |
 |---|---|---|---|---|---|
-| berapa angka var1353 di `bps/2026-10-20/json/sdg3_3_7_2_v1353.json` | 69 | 0 | 2.25 | 3.39 | dokumen menghitung semua kunci datacontent; tabel Silver hanya baris yang lolos pembacaan |
+| berapa angka var1353 di `bps/2026-10-20/json/sdg3_3_7_2_v1353.json` | 69 | 0 | 1.04 | 0.56 | dokumen menghitung semua kunci datacontent; tabel Silver hanya baris yang lolos pembacaan |
