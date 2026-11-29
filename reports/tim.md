@@ -1,7 +1,6 @@
 # Laporan tim — Kelompok 3, Kasus 03 Kesehatan reproduksi remaja
 
-Status: **Sprint 2 selesai**. Seluruh angka di bawah dapat ditelusuri ke `data/silver/silver.parquet`, `data/gold/*.parquet`, `data/gold/gudang.duckdb`, `reports/`, `results/kelompok-03/metrics.json`, dan `log-keputusan.csv` (K-001–K-054).
-Status: **Sprint 2 selesai**. Seluruh angka di bawah dapat ditelusuri ke `data/silver/silver.parquet`, `data/gold/*.parquet`, `data/gold/gudang.duckdb`, `reports/`, `results/kelompok-03/metrics.json`, `results/124450055/metrics.json`, dan `log-keputusan.csv` (K-001–K-048).
+Status: **Sprint 2 selesai**. Seluruh angka di bawah dapat ditelusuri ke `data/silver/silver.parquet`, `data/gold/*.parquet`, `data/gold/gudang.duckdb`, `reports/`, `results/kelompok-03/metrics.json`, `results/124450055/metrics.json`, dan `log-keputusan.csv` (K-001–K-054).
 
 ## 1. Ringkasan
 
@@ -51,11 +50,27 @@ Tidak ada sel benar-benar missing dan tidak ada galat input. Panel provinsi hany
 
 ## 4. Panel Gold
 
-`data/gold/panel.parquet` berisi **152 sel** = 38 provinsi × 2 tahun × 2 indikator (`var1394`, `var1353`). Rincian panel hanya `total`; Indonesia (9999) tidak masuk panel. **134 sel terisi (29,39%)**, **18 sel `belum_ada`**, dan **0 missing sejati**. Penanda terbawa: **3 `outlier`** (Papua 2012, Papua Barat 2017, Kalimantan Tengah 2017 untuk `var1353`) dan **2 `patahan_wilayah`** (Kaltim 2017 pada kedua indikator). Nilai tidak diubah.
+`data/gold/panel.parquet` berisi **152 sel** = 38 provinsi × 2 tahun × 2 indikator (`var1394`, `var1353`). Rincian panel hanya `total`; Indonesia (9999) tidak masuk panel. **134 sel terisi (88,16%)**, **18 sel `belum_ada` (11,84%)**, dan **0 missing sejati**. Penanda terbawa: **3 `outlier`** (Papua 2012, Papua Barat 2017, Kalimantan Tengah 2017 untuk `var1353`) dan **2 `patahan_wilayah`** (Kaltim 2017 pada kedua indikator). Nilai tidak diubah.
 
 Aturan: satu nilai per `(seri_kode, wilayah_kode, periode)` dengan duplikat ditolak, snapshot/berkas kanonik mengikuti K-002, sel kosong tidak diisi, penanda Sprint 1 dibawa apa adanya (K-035, K-038, K-041). Bukti: `reports/panel-gold.md`, `data/gold/panel.parquet`, `data/gold/panel_lebar.parquet`.
 
-Panel lebar lokal berupa **34 baris × 6 kolom** (kode+provinsi, empat kolom `var1394_2012`, `var1353_2012`, `var1394_2017`, `var1353_2017`), berbeda dari kunci yang memakai periode sebagai baris. Keduanya menyimpan nilai yang sama; format lokal dipertahankan karena sudah lolos validasi.
+`data/gold/panel_lebar.parquet` berisi **67 baris × 6 kolom** (kode+provinsi, empat kolom `var1394_2012`, `var1353_2012`, `var1394_2017`, `var1353_2017`): hanya sel terisi yang dipivot, sehingga 134 sel terisi / 2 indikator = 67 kunci `wilayah_kode × periode`. Angka 34×6 pada laporan sebelumnya adalah keluaran lama dan tidak lagi dipakai.
+
+### 4.1 Rekonsiliasi jumlah baris panel dari pipeline yang sama
+
+Pipeline dijalankan ulang dari `main` (`57c7038`, dengan `src/gold/__init__.py` diselaraskan agar memanggil `nasional.jalankan(silver)`, `panel.jalankan(silver)`, dan `nasional_gold.jalankan(silver)` dengan tanda tangan yang benar). Semua angka berikut berasal dari satu kali `python pipeline.py`:
+
+| Sumber | Angka | Keterangan |
+|---|---:|---|
+| `data/gold/panel.parquet` | 152 baris | panjang, termasuk 18 sel kosong |
+| `SELECT count(*) FROM gold_panel` | 152 baris | DuckDB, sama dengan Parquet |
+| `reports/panel-gold.md` | 152 baris | laporan hasil pipeline |
+| `data/gold/panel_lebar.parquet` | 67 baris × 6 kolom | hanya sel terisi, satu kolom per indikator |
+| `reports/angka.json` | `baris_gold=152`, `sel_gold_terisi=134`, `sel_gold_kosong=18`, `kolom_panel_lebar=6` | ringkasan angka pipeline |
+| `results/kelompok-03/metrics.json` | `baris_gold=152`, `sel_gold_terisi=134`, `sel_gold_kosong=18` | metrik tim dari `src.validasi` |
+| `results/124450055/metrics.json` | `baris_panel_gold=152`, `baris_panel_lebar=67`, `duplikat_kunci_panel=0`, `sel_tertelusur_silver=134` | metrik NIM dari berkas yang sama |
+
+Kunci unik `(indikator, wilayah_kode, periode)` memiliki **0 duplikat** di Parquet maupun SQL; percobaan `INSERT` duplikat pada DuckDB ditolak dengan `ConstraintException`. Lineage: ke-**134** sel terisi memiliki `_berkas_raw` yang ada di `data/silver/silver.parquet` dan `_sha256_raw` non-kosong (0 sel tanpa lineage). Jadi 152 dan 67 bukan kontradiksi: 152 menghitung seluruh sel grid, 67 menghitung pasangan wilayah×periode yang memiliki nilai untuk kedua indikator. Keputusan ini dicatat di `log-keputusan.csv` K-055.
 
 ## 5. Tabel nasional Gold
 
@@ -63,8 +78,7 @@ Panel lebar lokal berupa **34 baris × 6 kolom** (kode+provinsi, empat kolom `va
 
 ## 6. Integrasi dan rekonsiliasi
 
-`data/gold/rekonsiliasi.parquet` berisi **28 baris**: P1 6, P2 2, P3 4, P4 16. **20 baris memiliki selisih**, **8 baris tanpa pasangan** (P1 4, P3 2, P4 2). Selisih = `nilai_utama − nilai_pembanding`; selisih relatif = `100 × selisih / nilai_pembanding` (bertanda). Median selisih relatif mutlak: **5,61%** untuk seluruh 20 baris berpasangan dan **8,68%** untuk subset 6 baris yang memakai `var1353`/`var1394` sebagai seri utama (P1, P2, P3). Keduanya berbeda cakupan dan tidak saling menggantikan. Enam baris subset memakai angka nasional 9999; sebutan provinsi hanya merujuk pada seri utama yang di panel berada di tingkat provinsi.
-`data/gold/rekonsiliasi.parquet` berisi **28 baris**: P1 6, P2 2, P3 4, P4 16. **20 baris memiliki selisih**, **8 baris tanpa pasangan** (P1 4, P3 2, P4 2). Selisih = `nilai_utama − nilai_pembanding`; selisih relatif = `100 × selisih / nilai_pembanding` (bertanda). Median selisih relatif mutlak: **8,68%** untuk 6 baris berseri utama provinsi dan **5,61%** untuk 20 baris semua pasangan. Angka yang sama tampil di berkas (`data/gold/rekonsiliasi.parquet`: 28), SQL (`SELECT count(*) FROM rekonsiliasi`: 28; `asal='keduanya'`: 20; `asal<>'keduanya'`: 8), laporan (`reports/rekonsiliasi.md`: 28/20/8), dan `results/124450055/metrics.json` (`baris_rekonsiliasi=28`, `selisih_dihitung=20`, `baris_tanpa_pasangan=8`).
+`data/gold/rekonsiliasi.parquet` berisi **28 baris**: P1 6, P2 2, P3 4, P4 16. **20 baris memiliki selisih**, **8 baris tanpa pasangan** (P1 4, P3 2, P4 2). Selisih = `nilai_utama − nilai_pembanding`; selisih relatif = `100 × selisih / nilai_pembanding` (bertanda). Median selisih relatif mutlak: **5,61%** untuk seluruh 20 baris berpasangan dan **8,68%** untuk subset 6 baris yang memakai `var1353`/`var1394` sebagai seri utama (P1, P2, P3). Keduanya berbeda cakupan dan tidak saling menggantikan. Enam baris subset memakai angka nasional 9999; sebutan provinsi hanya merujuk pada seri utama yang di panel berada di tingkat provinsi. Angka yang sama tampil di berkas (`data/gold/rekonsiliasi.parquet`: 28), SQL (`SELECT count(*) FROM rekonsiliasi`: 28; `asal='keduanya'`: 20; `asal<>'keduanya'`: 8), laporan (`reports/rekonsiliasi.md`: 28/20/8), dan `results/124450055/metrics.json` (`baris_rekonsiliasi=28`, `selisih_dihitung=20`, `baris_tanpa_pasangan=8`).
 
 Ke-20 baris berpasangan memiliki `kategori` **dan** `penjelasan` terisi; ke-8 baris tanpa pasangan menyimpan kategori `tanpa pasangan` serta penjelasan sumbernya. Tidak ada baris berpasangan yang kategori atau penjelasannya kosong. Contoh yang dihitung: P1 `2012` (48,00 vs 44,616; selisih 3,384) → `metode berbeda`, penjelasan “survei dengan periode rujukan vs estimasi model penduduk tahunan”; P3 `2012` (57,90 vs 79,00; selisih −21,10) → `definisi berbeda`, penjelasan penyebut KB yang berbeda. Kategori dan penjelasan lengkap ada di `reports/rekonsiliasi.md` bagian *Rincian per pasangan* dan di kolom `kategori`/`penjelasan` pada Parquet maupun SQL.
 
@@ -129,7 +143,7 @@ Pengujian memakai `pytest` dengan cache dinonaktifkan. Tes yang menulis ulang ar
 ## 9. Keterbatasan dan penyesuaian terhadap kunci
 
 - Panel lokal memakai kolom `seri_kode`; kunci memakai `indikator`. Pemuatan SQL memetakan `seri_kode` ke `indikator`, sehingga skema DuckDB sesuai kunci.
-- `panel_lebar` lokal 34×6 (indikator per kolom), kunci 67×6 (periode per baris). Nilai panel sama; format lokal dipertahankan.
+- `panel_lebar` hasil pipeline 67×6 (indikator per kolom, hanya sel terisi); angka 34×6 pada versi laporan sebelumnya sudah diganti. Nilai panel sama; format lebar dipertahankan.
 - `data/gold/nasional.parquet` lokal 13 kolom mengikuti struktur kunci, tetapi kunci menuliskan `asal` dan rincian yang dipakai; lokal mengikuti aturan K-041.
 - `rekonsiliasi.parquet` lokal memiliki 28 kolom (tambahan tahun pasangan, sumber, lineage); tabel SQL memuat hanya 16 kolom sesuai DDL kunci.
 - Penanda Gold lokal 5 sel (3 outlier + 2 `patahan_wilayah`), kunci menyebut 3 sel outlier. Perbedaan ini sudah dinyatakan pada K-038 dan laporan audit sebelumnya.
