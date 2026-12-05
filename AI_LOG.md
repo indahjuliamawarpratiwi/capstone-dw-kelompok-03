@@ -1,4 +1,4 @@
-# AI_LOG — <Nama tim>
+# AI_LOG — Kelompok 3 (Kasus 03: Kesehatan Reproduksi Remaja)
 
 Satu baris per pemakaian AI yang bermakna (ChatGPT, Claude, Copilot, Bravais, dan sejenisnya).
 Ringkas dan jujur; transkrip penuh tidak diminta. Yang dinilai bukan "pakai AI atau tidak",
