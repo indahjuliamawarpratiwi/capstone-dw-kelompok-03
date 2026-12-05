@@ -1,103 +1,125 @@
 """Aturan validasi Gold dan rekonsiliasi (Sprint 2).
 
 Memeriksa:
-1. Kunci panel unik (wilayah_kode x periode tidak kembar)
-2. Satuan satu per indikator
-3. Setiap sel Gold punya pasangan di Silver
-4. Setiap baris rekonsiliasi berpasangan punya kategori sah
-5. Konsistensi basis data SQL (DuckDB)
+1. Kunci panel unik (gold: kunci panel unik)
+2. Satuan satu per indikator (gold: satu satuan per indikator)
+3. Status sel dan nilai konsisten (gold: status sel dan nilai)
+4. Sel tertelusur ke Silver (gold: sel tertelusur ke Silver)
+5. Nilai sama dengan Silver (gold: nilai sama dengan Silver)
+6. Tabel nasional unik (gold: tabel nasional unik)
+7. Kategori rekonsiliasi baku (rekonsiliasi: kategori baku)
+8. Perhitungan selisih rekonsiliasi (rekonsiliasi: selisih = utama − pembanding)
+9. Baris berpasangan dihitung (rekonsiliasi: baris berpasangan dihitung)
+10. Periode utama tidak dibuang (rekonsiliasi: periode utama tidak dibuang)
 """
 from pathlib import Path
 
 import duckdb
 import pandas as pd
 
+from src import konfigurasi as K
 from src.laporan import ROOT
 
-
-def _ambil_panel(gold):
-    """Ambil tabel panel dari dict gold atau berkas data/gold/."""
-    if isinstance(gold, dict):
-        if "panel" in gold and isinstance(gold["panel"], pd.DataFrame):
-            return gold["panel"]
-        if "nasional" in gold and isinstance(gold["nasional"], pd.DataFrame):
-            return gold["nasional"]
-    berkas = ROOT / "data" / "gold" / "panel.parquet"
-    if berkas.exists():
-        return pd.read_parquet(berkas)
-    berkas_nas = ROOT / "data" / "gold" / "nasional_periode_seri.parquet"
-    if berkas_nas.exists():
-        return pd.read_parquet(berkas_nas)
-    return pd.DataFrame()
-
-
-def _ambil_rekonsiliasi(gold):
-    """Ambil tabel rekonsiliasi dari dict gold atau berkas data/gold/."""
-    if isinstance(gold, dict):
-        if "rekonsiliasi" in gold and isinstance(gold["rekonsiliasi"], pd.DataFrame):
-            return gold["rekonsiliasi"]
-        if "pasangan" in gold and isinstance(gold["pasangan"], pd.DataFrame):
-            return gold["pasangan"]
-    berkas = ROOT / "data" / "gold" / "rekonsiliasi.parquet"
-    if berkas.exists():
-        return pd.read_parquet(berkas)
-    berkas_csv = ROOT / "data" / "gold" / "pasangan_rekonsiliasi.csv"
-    if berkas_csv.exists():
-        return pd.read_csv(berkas_csv)
-    return pd.DataFrame()
+KATEGORI_BAKU_REK = {
+    "definisi berbeda", "metode berbeda", "vintage berbeda",
+    "cakupan berbeda", "belum terjelaskan", "tanpa pasangan", "tidak berselisih",
+}
 
 
 def kunci_panel_unik(silver, gold):
-    """Kunci panel Gold (wilayah_kode, periode) tidak kembar."""
-    df = _ambil_panel(gold)
-    if df.empty:
-        return pd.DataFrame()
-    kandidat = [k for k in ["wilayah_kode", "periode", "seri_kode", "rincian", "kolom"] if k in df.columns]
-    if not kandidat:
-        return pd.DataFrame()
-    return df[df.duplicated(subset=kandidat, keep=False)]
+    """Kunci panel Gold (seri_kode, wilayah_kode, periode) tidak kembar."""
+    p = gold["panel"]
+    kunci = ["seri_kode", "wilayah_kode", "periode"]
+    return p[p.duplicated(subset=kunci, keep=False)]
 
 
-def satuan_satu_per_indikator(silver, gold):
-    """Setiap indikator di Gold atau seri di Silver hanya punya satu satuan baku."""
-    satu = silver.groupby("seri_kode")["satuan"].nunique()
-    banyak = satu[satu > 1]
-    if not banyak.empty:
-        return silver[silver["seri_kode"].isin(banyak.index)][["seri_kode", "satuan"]].drop_duplicates()
+def satu_satuan_per_indikator(silver, gold):
+    """Setiap indikator di panel Gold hanya memiliki satu satuan baku."""
+    p = gold["panel"]
+    banyak = p.groupby("seri_kode")["satuan"].nunique()
+    gagal = banyak[banyak > 1].index
+    if len(gagal):
+        return p[p["seri_kode"].isin(gagal)]
     return pd.DataFrame()
 
 
-def sel_gold_punya_pasangan_di_silver(silver, gold):
-    """Setiap sel nilai di Gold berasal dari baris yang sah di Silver."""
-    df = _ambil_panel(gold)
-    if df.empty:
-        return pd.DataFrame()
-    if "nilai" in df.columns and "seri_kode" in df.columns and "periode" in df.columns:
-        # Sertakan rincian agar pencocokan presisi 1-ke-1
-        kunci = [k for k in ["seri_kode", "wilayah_kode", "periode", "rincian"] if k in df.columns and k in silver.columns]
-        gab = df.merge(silver, on=kunci, how="left", suffixes=("_gold", "_silver"))
-        return gab[gab["nilai_silver"].isna() | ((gab["nilai_gold"] - gab["nilai_silver"]).abs() > 1e-6)]
+def status_sel_dan_nilai(silver, gold):
+    """Status sel 'terisi' wajib memiliki nilai, sel kosong tidak boleh memiliki nilai."""
+    p = gold["panel"]
+    salah_terisi = (p["status_sel"] == "terisi") & p["nilai"].isna()
+    salah_kosong = (p["status_sel"] != "terisi") & p["nilai"].notna()
+    return p[salah_terisi | salah_kosong]
+
+
+def sel_tertelusur_ke_silver(silver, gold):
+    """Setiap sel terisi di Gold harus tertelusur ke berkas mentah sah di Silver."""
+    p = gold["panel"]
+    terisi = p[p["status_sel"] == "terisi"]
+    berkas_silver = set(silver["_berkas_raw"].dropna().unique())
+    return terisi[~terisi["_berkas_raw"].isin(berkas_silver)]
+
+
+def nilai_sama_dengan_silver(silver, gold):
+    """Nilai pada sel terisi di panel Gold sama dengan nilai di Silver."""
+    p = gold["panel"]
+    terisi = p[p["status_sel"] == "terisi"].copy()
+    s = silver[silver["rincian"] == "total"][["seri_kode", "wilayah_kode", "periode", "nilai"]].drop_duplicates(["seri_kode", "wilayah_kode", "periode"])
+    gab = terisi.merge(s, on=["seri_kode", "wilayah_kode", "periode"], how="left", suffixes=("_gold", "_silver"))
+    beda = gab[gab["nilai_silver"].isna() | ((gab["nilai_gold"] - gab["nilai_silver"]).abs() > 1e-6)]
+    return beda
+
+
+def tabel_nasional_unik(silver, gold):
+    """Tabel nasional Gold tidak memiliki baris kembar pada (seri_kode, rincian, periode)."""
+    n = gold["nasional_gold"]
+    kunci = ["seri_kode", "rincian", "periode"]
+    return n[n.duplicated(subset=kunci, keep=False)]
+
+
+def rekonsiliasi_kategori_baku(silver, gold):
+    """Setiap baris rekonsiliasi memiliki kategori yang termasuk dalam daftar baku."""
+    r = gold["rekonsiliasi"]
+    return r[~r["kategori"].isin(KATEGORI_BAKU_REK)]
+
+
+def rekonsiliasi_selisih_hitung(silver, gold):
+    """Selisih rekonsiliasi adalah nilai utama dikurangi nilai pembanding."""
+    r = gold["rekonsiliasi"]
+    ada = r[r["selisih"].notna()]
+    return ada[(ada["selisih"] - (ada["nilai_utama"] - ada["nilai_pembanding"])).abs() > 1e-4]
+
+
+def rekonsiliasi_baris_berpasangan_dihitung(silver, gold):
+    """Baris dengan asal='keduanya' dan tanpa catatan khusus wajib dihitung selisihnya."""
+    r = gold["rekonsiliasi"]
+    return r[(r["asal"] == "keduanya") & r["catatan"].isna() & r["selisih"].isna()]
+
+
+def rekonsiliasi_periode_utama_tidak_dibuang(silver, gold):
+    """Seluruh periode seri utama pada setiap pasangan tidak boleh dibuang dari rekonsiliasi."""
+    r = gold["rekonsiliasi"]
+    kurang = []
+    for p in K.PASANGAN:
+        pid = p["id"]
+        utama = p["utama"].split(",")[0].strip()
+        rincian = p.get("rincian_utama", "total")
+        s_utama = silver[(silver["seri_kode"] == utama) & (silver["rincian"] == rincian) & (silver["wilayah_kode"] == 9999)]
+        periode_utama = set(s_utama["periode"].dropna().astype(str))
+        r_pasangan = r[r["pasangan_id"] == pid]
+        periode_di_rek = set(r_pasangan["periode"].dropna().astype(str))
+        hilang = periode_utama - periode_di_rek
+        if hilang:
+            kurang.append({"pasangan_id": pid, "periode_hilang": list(hilang)})
+    if kurang:
+        return pd.DataFrame(kurang)
     return pd.DataFrame()
-
-
-def rekonsiliasi_punya_kategori(silver, gold):
-    """Setiap baris pasangan rekonsiliasi memiliki kategori yang terisi."""
-    rek = _ambil_rekonsiliasi(gold)
-    if rek.empty:
-        return pd.DataFrame()
-    kolom_kat = "dugaan_kategori" if "dugaan_kategori" in rek.columns else ("kategori" if "kategori" in rek.columns else None)
-    if not kolom_kat:
-        return pd.DataFrame()
-    # Kategori tidak boleh kosong, null, atau strip
-    salah = rek[rek[kolom_kat].isna() | (rek[kolom_kat].astype(str).str.strip().isin(["", "—", "nan"]))]
-    return salah
 
 
 def konsistensi_sql(silver, gold):
     """Konsistensi tabel DuckDB terhadap Silver."""
     db_path = ROOT / "data" / "gold" / "gudang.duckdb"
     if not db_path.exists():
-        return pd.DataFrame()
+        return pd.DataFrame([{"keterangan": "gudang.duckdb tidak ditemukan"}])
     try:
         with duckdb.connect(str(db_path), read_only=True) as con:
             n = con.execute("SELECT count(*) FROM silver").fetchone()[0]
@@ -109,8 +131,14 @@ def konsistensi_sql(silver, gold):
 
 
 ATURAN = [
-    ("kunci_panel_unik", "kunci panel Gold (wilayah_kode x periode) tidak kembar", True, kunci_panel_unik),
-    ("satuan_satu_per_indikator", "setiap indikator/seri hanya punya satu satuan baku", True, satuan_satu_per_indikator),
-    ("sel_gold_punya_pasangan_di_silver", "setiap nilai sel di Gold berasal dari baris yang sah di Silver", True, sel_gold_punya_pasangan_di_silver),
-    ("rekonsiliasi_punya_kategori", "setiap baris pasangan rekonsiliasi memiliki kategori yang terisi", True, rekonsiliasi_punya_kategori),
+    ("gold: kunci panel unik", "kunci panel Gold (seri_kode x wilayah_kode x periode) tidak kembar", True, kunci_panel_unik),
+    ("gold: satu satuan per indikator", "setiap indikator/seri hanya punya satu satuan baku", True, satu_satuan_per_indikator),
+    ("gold: status sel dan nilai", "sel terisi memiliki nilai, sel kosong tidak memiliki nilai", True, status_sel_dan_nilai),
+    ("gold: sel tertelusur ke Silver", "setiap sel terisi di Gold berasal dari berkas raw sah di Silver", True, sel_tertelusur_ke_silver),
+    ("gold: nilai sama dengan Silver", "nilai sel terisi di Gold sama dengan nilai di Silver", True, nilai_sama_dengan_silver),
+    ("gold: tabel nasional unik", "kunci tabel nasional Gold (seri_kode x rincian x periode) tidak kembar", True, tabel_nasional_unik),
+    ("rekonsiliasi: kategori baku", "kategori rekonsiliasi termasuk dalam daftar baku", True, rekonsiliasi_kategori_baku),
+    ("rekonsiliasi: selisih = utama − pembanding", "selisih rekonsiliasi sama dengan nilai utama dikurangi nilai pembanding", True, rekonsiliasi_selisih_hitung),
+    ("rekonsiliasi: baris berpasangan dihitung", "baris berpasangan tanpa catatan khusus wajib dihitung selisihnya", True, rekonsiliasi_baris_berpasangan_dihitung),
+    ("rekonsiliasi: periode utama tidak dibuang", "seluruh periode seri utama tetap ada di tabel rekonsiliasi", True, rekonsiliasi_periode_utama_tidak_dibuang),
 ]

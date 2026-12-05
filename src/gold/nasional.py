@@ -1,8 +1,4 @@
 """Persiapan tahap 6 — tabel nasional semua seri dan daftar pasangan rekonsiliasi.
-
-Sprint 1 belum menghitung selisih. Yang disiapkan: tabel periode x seri (tampilan lebar) untuk baris
-Indonesia, dan untuk setiap pasangan dari panduan kelompok: rincian yang dipakai, tahun yang beririsan,
-pertanyaan keterbandingan, jawabannya beserta bukti, dan dugaan kategori selisih.
 """
 import pandas as pd
 
